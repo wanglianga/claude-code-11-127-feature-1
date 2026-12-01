@@ -8,7 +8,7 @@
  * 设计→屏幕的轴向变换与 svg.ts 完全一致。
  */
 
-import type { Glyph, QuadSeg } from './geometry';
+import type { Anchor, Glyph, QuadSeg } from './geometry';
 import { applyToCanvas, toScreen, type ViewTransform } from './transform';
 import type { FlattenResult } from './flatten';
 import type { RasterResult } from './rasterize';
@@ -164,6 +164,63 @@ export function drawMetricsGuides(ctx: CanvasRenderingContext2D, glyph: Glyph, v
     ctx.beginPath();
     ctx.moveTo(x, y0);
     ctx.lineTo(x, y1);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+/** 画命名锚点（设计空间，y 向上）：三角标记 + 名称 */
+export function drawAnchors(
+  ctx: CanvasRenderingContext2D,
+  anchors: Anchor[],
+  view: ViewTransform,
+  color = '#f472b6',
+): void {
+  ctx.save();
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.font = '11px sans-serif';
+  for (const a of anchors) {
+    const p = toScreen(view, a);
+    ctx.fillStyle = color;
+    ctx.strokeStyle = '#0b1220';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(p.x, p.y - 6);
+    ctx.lineTo(p.x + 5.5, p.y + 4);
+    ctx.lineTo(p.x - 5.5, p.y + 4);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = color;
+    ctx.fillText(a.name, p.x + 7, p.y - 6);
+  }
+  ctx.restore();
+}
+
+/** 按部件 id 集合高亮对应轮廓（描边），用于画布上的部件选择 */
+export function highlightContours(
+  ctx: CanvasRenderingContext2D,
+  glyph: Glyph,
+  contourIds: Set<string>,
+  view: ViewTransform,
+  color = '#fbbf24',
+): void {
+  if (contourIds.size === 0) return;
+  ctx.save();
+  applyToCanvas(ctx, view);
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 3 / view.scale;
+  for (const contour of glyph.contours) {
+    if (!contourIds.has(contour.id)) continue;
+    const start = glyph.points[contour.startId]!;
+    ctx.beginPath();
+    ctx.moveTo(start.x, start.y);
+    for (const seg of contour.segments) {
+      const c = seg.c;
+      const b = glyph.points[seg.bId]!;
+      ctx.quadraticCurveTo(c.x, c.y, b.x, b.y);
+    }
+    ctx.closePath();
     ctx.stroke();
   }
   ctx.restore();

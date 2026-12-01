@@ -10,7 +10,16 @@
 
 import type { Glyph } from './geometry';
 import { cloneGlyph } from './model';
+import { freezeRelease } from './composite';
 import { builtinGlyphs } from './samples';
+
+/** 一次发布冻结记录（旧招牌稿可按发布号追溯） */
+export interface ReleaseRecord {
+  no: number;
+  glyphId: string;
+  glyphName: string;
+  at: number;
+}
 
 export interface Project {
   id: string;
@@ -20,6 +29,10 @@ export interface Project {
   /** 工程文件版本号（文件格式演进用） */
   formatVersion: number;
   updatedAt: number;
+  /** 下一个发布号（冻结发布时取用并 +1） */
+  releaseSeq: number;
+  /** 发布冻结台账 */
+  releases: ReleaseRecord[];
 }
 
 export interface DraftState {
@@ -31,7 +44,7 @@ export interface DraftState {
   dirty: boolean;
 }
 
-export const FORMAT_VERSION = 1;
+export const FORMAT_VERSION = 2;
 export const HISTORY_LIMIT = 100;
 
 export function createProject(name = '未命名工程'): Project {
@@ -41,6 +54,8 @@ export function createProject(name = '未命名工程'): Project {
     glyphs: builtinGlyphs(),
     formatVersion: FORMAT_VERSION,
     updatedAt: Date.now(),
+    releaseSeq: 1,
+    releases: [],
   };
 }
 
@@ -101,4 +116,39 @@ export function createBlankGlyph(name: string): Glyph {
 
 export function removeGlyph(project: Project, glyphId: string): Project {
   return { ...project, glyphs: project.glyphs.filter((g) => g.id !== glyphId), updatedAt: Date.now() };
+}
+
+/**
+ * 冻结发布：固化当前求值形状为自包含快照，分配发布号并登记台账。
+ * 冻结后源字再修改不影响本字形（样句/导出/重开均还原快照）。
+ */
+export function publishFreeze(project: Project, glyphId: string): { project: Project; releaseNo: number } {
+  const g = project.glyphs.find((x) => x.id === glyphId);
+  if (!g) throw new Error(`字形 ${glyphId} 不存在，无法发布`);
+  const releaseNo = project.releaseSeq;
+  const frozen = freezeRelease(g, project.glyphs, releaseNo);
+  const glyphs = project.glyphs.map((x) => (x.id === glyphId ? frozen : x));
+  const record: ReleaseRecord = { no: releaseNo, glyphId, glyphName: g.name, at: Date.now() };
+  return {
+    project: {
+      ...project,
+      glyphs,
+      releaseSeq: releaseNo + 1,
+      releases: [...project.releases, record],
+      updatedAt: Date.now(),
+    },
+    releaseNo,
+  };
+}
+
+/** 解除冻结：快照丢弃，字形重新跟随源字（台账保留历史记录） */
+export function unfreezeGlyph(project: Project, glyphId: string): Project {
+  const glyphs = project.glyphs.map((g) => {
+    if (g.id !== glyphId || g.frozenSnapshot === undefined) return g;
+    const next = cloneGlyph(g);
+    next.frozenRelease = undefined;
+    next.frozenSnapshot = undefined;
+    return next;
+  });
+  return { ...project, glyphs, updatedAt: Date.now() };
 }

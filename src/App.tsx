@@ -11,12 +11,15 @@ import MetricsPanel from './components/MetricsPanel';
 import SamplePanel from './components/SamplePanel';
 import CheckPanel from './components/CheckPanel';
 import ExportPanel from './components/ExportPanel';
+import ComponentPanel from './components/ComponentPanel';
 import * as model from './core/model';
+import { isComposite } from './core/composite';
 
-type Tab = 'metrics' | 'sample' | 'check' | 'export';
+type Tab = 'metrics' | 'component' | 'sample' | 'check' | 'export';
 
 const TABS: { key: Tab; label: string }[] = [
   { key: 'metrics', label: '度量/轮廓' },
+  { key: 'component', label: '锚点/部件' },
   { key: 'sample', label: '样句' },
   { key: 'check', label: '自检' },
   { key: 'export', label: '导出' },
@@ -24,11 +27,13 @@ const TABS: { key: Tab; label: string }[] = [
 
 export default function App() {
   const wb = useWorkbench();
-  const [tab, setTab] = useState<Tab>('metrics');
-  const g = wb.draft.glyph;
+  const [tab, setTab] = useState<Tab>('component');
+  const draftGlyph = wb.draft.glyph;
+  const g = wb.viewGlyph;
   const m = model.metricsOf(g);
   const issues = model.validateForPublish(g);
   const hasError = issues.some((i) => i.level === 'error');
+  const composite = isComposite(draftGlyph);
 
   // 键盘快捷键：Ctrl/Cmd+Z 撤销，Ctrl/Cmd+Shift+Z / Ctrl+Y 重做
   useEffect(() => {
@@ -111,6 +116,12 @@ export default function App() {
 
         <div className="spacer" />
         <span className={`pill ${hasError ? 'err' : 'ok'}`}>{hasError ? '不可发布' : '可发布'}</span>
+        {composite && (
+          <span className="pill warn">
+            组合字 · {draftGlyph.storageMode === 'flat' ? 'flat' : 'ref'}
+            {draftGlyph.frozenSnapshot ? ` · 已冻结 R${draftGlyph.frozenRelease}` : ''}
+          </span>
+        )}
       </header>
 
       <div className="body">
@@ -119,8 +130,9 @@ export default function App() {
         <main className="center">
           <div className="toolbar">
             <span style={{ color: 'var(--muted)' }}>
-              字符 {g.name || '(无名)'} · {g.contours.length} 轮廓 · {Object.keys(g.points).length} 端点 ·{' '}
+              字符 {draftGlyph.name || '(无名)'} · {g.contours.length} 轮廓 · {Object.keys(g.points).length} 端点 ·{' '}
               {g.contours.reduce((n, c) => n + c.segments.length, 0)} 段
+              {composite && ` · ${draftGlyph.components?.length ?? 0} 部件`}
             </span>
             <span style={{ flex: 1 }} />
             <span style={{ color: 'var(--muted)' }}>
@@ -156,6 +168,7 @@ export default function App() {
           </div>
           <div className="tab-panel">
             {tab === 'metrics' && <MetricsPanel wb={wb} />}
+            {tab === 'component' && <ComponentPanel wb={wb} />}
             {tab === 'sample' && <SamplePanel wb={wb} />}
             {tab === 'check' && <CheckPanel wb={wb} />}
             {tab === 'export' && <ExportPanel wb={wb} />}

@@ -64,7 +64,7 @@ export function projectToJson(project: Project): string {
   return JSON.stringify({ kind: 'glyph-workbench-project', ...project }, null, 2);
 }
 
-/** 工程文件导入（做最基本的结构校验） */
+/** 工程文件导入（做最基本的结构校验，并兼容 v1 旧工程：补齐发布台账字段） */
 export function projectFromJson(text: string): Project {
   const data = JSON.parse(text) as Project & { kind?: string };
   if (!data.id || !Array.isArray(data.glyphs)) {
@@ -76,5 +76,8 @@ export function projectFromJson(text: string): Project {
     glyphs: data.glyphs,
     formatVersion: data.formatVersion ?? 1,
     updatedAt: data.updatedAt ?? Date.now(),
+    // v1 工程没有发布台账，补默认值；旧字形也没有锚点/部件字段（均为可选）
+    releaseSeq: data.releaseSeq ?? 1,
+    releases: Array.isArray(data.releases) ? data.releases : [],
   };
 }

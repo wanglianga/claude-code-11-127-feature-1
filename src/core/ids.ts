@@ -5,7 +5,9 @@
 
 let counter = 0;
 
-export function uid(prefix: 'pt' | 'seg' | 'ct' | 'g'): string {
+export type IdPrefix = 'pt' | 'seg' | 'ct' | 'g' | 'comp' | 'anc' | 'rel';
+
+export function uid(prefix: IdPrefix): string {
   counter += 1;
   return `${prefix}_${Date.now().toString(36)}_${counter}_${Math.floor(Math.random() * 1e6).toString(36)}`;
 }

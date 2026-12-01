@@ -3,11 +3,13 @@
  * 使用已确认字形版本；可编辑样句并即时重排。
  */
 
+import { useMemo } from 'react';
 import type { Workbench } from '../hooks/useWorkbench';
 import SampleLine from './SampleLine';
 
 export default function SamplePanel({ wb }: { wb: Workbench }) {
-  const confirmed = wb.project.glyphs;
+  // 样句统一使用求值后的已确认字形：组合字展开、冻结稿还原发布快照
+  const confirmed = useMemo(() => wb.project.glyphs.map((g) => wb.resolveConfirmed(g)), [wb]);
   return (
     <div>
       <div className="section-title">样句（按字宽 advance 推进）</div>

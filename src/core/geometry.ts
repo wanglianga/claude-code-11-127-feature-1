@@ -30,6 +30,64 @@ export interface Contour {
   segments: QuadSeg[];
 }
 
+/** 命名锚点：组合字用它把部件自身锚点对齐到目标锚点 */
+export interface Anchor {
+  name: string;
+  x: number;
+  y: number;
+}
+
+/**
+ * 部件引用：部件 = 另一个字形（普通轮廓字或已有组合字）经
+ * 正比例缩放、旋转、平移后的实例。
+ *
+ * 对齐约定：先应用 scale 与 rotation，再解平移量，使部件自身锚点
+ * （源字 sourceAnchor）与组合字目标锚点 targetAnchor 重合。
+ * 目标锚点只允许来自组合字常量坐标或已放置部件的导出锚点，
+ * 因此 target 显式区分 'const' | 'component'，前向依赖在求值时拒绝。
+ */
+export interface ComponentRef {
+  id: string;
+  /** 被引用的源字形 id */
+  sourceGlyphId: string;
+  /** 正比例缩放（>0；零/负缩放拒绝，负缩放会反射并反转孔洞绕数） */
+  scale: number;
+  /** 旋转角（弧度，设计空间 y 向上，逆时针为正） */
+  rotation: number;
+  /** 源字中参与对齐的锚点名 */
+  sourceAnchor: string;
+  /** 目标锚点：常量坐标，或某个已放置部件的导出锚点 */
+  target:
+    | { kind: 'const'; anchor: string }
+    | { kind: 'component'; componentId: string; anchor: string };
+}
+
+/**
+ * 来源引用：展开（烘焙）后的每条轮廓都记录它来自哪个部件的哪条源轮廓，
+ * 以及烘焙时的变换矩阵，用于维护依赖关系与重新展开。
+ */
+export interface Provenance {
+  componentId: string;
+  sourceGlyphId: string;
+  /** 烘焙时源字形版本，便于判断副本是否过期 */
+  sourceVersion: number;
+  /** 烘焙时的仿射矩阵（设计空间，行列式为正） */
+  matrix: AffineMatrix;
+}
+
+/** 二维仿射矩阵（线性列 a,b/c,d + 平移 tx,ty；y 向上设计空间） */
+export interface AffineMatrix {
+  a: number;
+  b: number;
+  c: number;
+  d: number;
+  tx: number;
+  ty: number;
+}
+
+/** 展开轮廓上的来源标注（按 contour.id 索引） */
+export type ProvenanceMap = Record<string, Provenance>;
+
 export interface Glyph {
   id: string;
   /** 用于样句排版的字符名（单字符） */
@@ -41,6 +99,23 @@ export interface Glyph {
   advance: number;
   /** 已确认版本号；草稿编辑不立即递增，确认后 +1 */
   version: number;
+  /** 命名锚点（普通字与组合字均可定义；组合字常量锚点供部件对齐） */
+  anchors?: Anchor[];
+  /** 部件引用；非空即为组合字，按数组顺序放置，后者可引用前者的导出锚点 */
+  components?: ComponentRef[];
+  /**
+   * 组合字存储方式：
+   *  ref   仅保存部件引用，使用时递归求值（副本少，嵌套/长样句反复求值）；
+   *  flat  保存时已展开部件轮廓（初次打开直接画），同时保留引用与来源，
+   *        基础字修改后可重新展开更新全部受影响副本。
+   */
+  storageMode?: 'ref' | 'flat';
+  /** 展开轮廓的来源标注（storageMode='flat' 时存在，按轮廓 id 索引） */
+  provenance?: ProvenanceMap;
+  /** 已发布冻结版本号；非空表示该字形已冻结，源字改动不再影响它 */
+  frozenRelease?: number;
+  /** 冻结时固化的轮廓快照（结构化克隆），旧稿重开始终还原此形状 */
+  frozenSnapshot?: Glyph;
 }
 
 export const EPS = 1e-9;
@@ -121,6 +196,58 @@ export function quadRoots(a: number, b: number, c: number): number[] {
 
 export function clamp01(t: number): number {
   return t < 0 ? 0 : t > 1 ? 1 : t;
+}
+
+/* ------------------------------------------------------------------ *
+ * 仿射变换（部件引用的缩放/旋转/平移组合，全部在 y 向上设计空间）
+ * 线性部分 2×2（a,b / c,d）+ 平移（tx,ty），点变换：
+ *   x' = a·x + c·y + tx
+ *   y' = b·x + d·y + ty
+ * ------------------------------------------------------------------ */
+
+export function identityMatrix(): AffineMatrix {
+  return { a: 1, b: 0, c: 0, d: 1, tx: 0, ty: 0 };
+}
+
+/** 线性部分（不含平移）的行列式：正比例缩放+旋转恒为 s²>0；反射时为负 */
+export function matrixDet(m: AffineMatrix): number {
+  return m.a * m.d - m.b * m.c;
+}
+
+/** 正比例缩放 + 旋转的线性矩阵（无反射，行列式 = scale² > 0） */
+export function scaleRotateMatrix(scale: number, rotation: number): AffineMatrix {
+  const cos = Math.cos(rotation);
+  const sin = Math.sin(rotation);
+  return {
+    a: scale * cos,
+    b: scale * sin,
+    c: -scale * sin,
+    d: scale * cos,
+    tx: 0,
+    ty: 0,
+  };
+}
+
+/** 把仿射矩阵作用到点 */
+export function applyMatrix(m: AffineMatrix, p: Pt): Pt {
+  return { x: m.a * p.x + m.c * p.y + m.tx, y: m.b * p.x + m.d * p.y + m.ty };
+}
+
+/** 复合：先做 x 再做 self（self ∘ x），行列式相乘，故正值保持 */
+export function composeMatrix(self: AffineMatrix, x: AffineMatrix): AffineMatrix {
+  return {
+    a: self.a * x.a + self.c * x.b,
+    b: self.b * x.a + self.d * x.b,
+    c: self.a * x.c + self.c * x.d,
+    d: self.b * x.c + self.d * x.d,
+    tx: self.a * x.tx + self.c * x.ty + self.tx,
+    ty: self.b * x.tx + self.d * x.ty + self.ty,
+  };
+}
+
+/** 求锚点 */
+export function findAnchor(glyph: Glyph, name: string): Anchor | undefined {
+  return glyph.anchors?.find((an) => an.name === name);
 }
 
 /** 求 B(t).x = x 的全部参数根 */

@@ -11,6 +11,7 @@
 import { useMemo } from 'react';
 import type { Workbench } from '../hooks/useWorkbench';
 import * as model from '../core/model';
+import { isComposite } from '../core/composite';
 
 function NumberField({
   label,
@@ -40,13 +41,16 @@ function NumberField({
 
 export default function MetricsPanel({ wb }: { wb: Workbench }) {
   const glyph = wb.draft.glyph;
-  const m = useMemo(() => model.metricsOf(glyph), [glyph]);
+  const composite = isComposite(glyph);
+  // 组合字的度量取求值后的实际形状；字宽仍取组合字显式 advance
+  const shape = wb.viewGlyph;
+  const m = useMemo(() => model.metricsOf(shape), [shape]);
 
   return (
     <div>
       <div className="section-title">度量（设计单位，y 向上）</div>
       {!m ? (
-        <div style={{ color: 'var(--muted)' }}>当前字形没有轮廓，先在下方添加轮廓。</div>
+        <div style={{ color: 'var(--muted)' }}>{composite ? '当前部件引用无法求值，请检查锚点/部件。' : '当前字形没有轮廓，先在下方添加轮廓。'}</div>
       ) : (
         <>
           <table className="stat-table">
@@ -67,37 +71,50 @@ export default function MetricsPanel({ wb }: { wb: Workbench }) {
           </table>
           <div style={{ height: 8 }} />
           <NumberField
-            label="字宽 advance（按此推进，非包围盒紧拼）"
+            label={composite ? '组合字显式字宽 advance（不随部件包围盒变化）' : '字宽 advance（按此推进，非包围盒紧拼）'}
             value={glyph.advance}
             onChange={(v) => wb.edit((g) => model.setAdvance(g, v))}
           />
-          <NumberField
-            label="左边距 = 轮廓最小 x（改动整体平移轮廓，字宽不变）"
-            value={m.leftSideBearing}
-            onChange={(v) => wb.edit((g) => model.setLeftSideBearing(g, v))}
-            hint={m.leftSideBearing < 0 ? '负边距：笔画向左伸出推进框' : undefined}
-          />
-          <NumberField
-            label="右边距 = 字宽 − 最大 x（仅改字宽，不缩放笔画）"
-            value={m.rightSideBearing}
-            onChange={(v) => wb.edit((g) => model.setRightSideBearing(g, v))}
-            hint={m.rightSideBearing < 0 ? '负边距：笔画向右伸出推进框' : undefined}
-          />
+          {!composite && (
+            <>
+              <NumberField
+                label="左边距 = 轮廓最小 x（改动整体平移轮廓，字宽不变）"
+                value={m.leftSideBearing}
+                onChange={(v) => wb.edit((g) => model.setLeftSideBearing(g, v))}
+                hint={m.leftSideBearing < 0 ? '负边距：笔画向左伸出推进框' : undefined}
+              />
+              <NumberField
+                label="右边距 = 字宽 − 最大 x（仅改字宽，不缩放笔画）"
+                value={m.rightSideBearing}
+                onChange={(v) => wb.edit((g) => model.setRightSideBearing(g, v))}
+                hint={m.rightSideBearing < 0 ? '负边距：笔画向右伸出推进框' : undefined}
+              />
+            </>
+          )}
+          {composite && (
+            <div style={{ color: 'var(--muted)', fontSize: 11, marginTop: 4 }}>
+              组合字的左右边距由部件变换后的实际轮廓决定，不直接平移；改字宽只影响排版推进。
+            </div>
+          )}
         </>
       )}
 
-      <div className="section-title">轮廓操作</div>
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
-        <button onClick={() => wb.edit((g) => model.addRectContour(g, 200, 200, 800, 800))}>+ 矩形轮廓</button>
-        <button onClick={() => wb.edit((g) => model.addCircleContour(g, 500, 500, 280))}>+ 圆形轮廓</button>
-      </div>
-      <div style={{ color: 'var(--muted)', fontSize: 11, marginTop: 8, lineHeight: 1.6 }}>
-        嵌套规则：外框逆时针(CCW)、内框顺时针(CW)形成孔洞；选中段后可在画布上“反转轮廓”，
-        内框反转后孔洞将被填实。
-      </div>
+      {!composite && (
+        <>
+          <div className="section-title">轮廓操作</div>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
+            <button onClick={() => wb.edit((g) => model.addRectContour(g, 200, 200, 800, 800))}>+ 矩形轮廓</button>
+            <button onClick={() => wb.edit((g) => model.addCircleContour(g, 500, 500, 280))}>+ 圆形轮廓</button>
+          </div>
+          <div style={{ color: 'var(--muted)', fontSize: 11, marginTop: 8, lineHeight: 1.6 }}>
+            嵌套规则：外框逆时针(CCW)、内框顺时针(CW)形成孔洞；选中段后可在画布上“反转轮廓”，
+            内框反转后孔洞将被填实。
+          </div>
+        </>
+      )}
 
       <div className="section-title">轮廓清单</div>
-      {model.contourSummary(glyph).map((c) => (
+      {model.contourSummary(shape).map((c) => (
         <div key={c.id} className="check-card" style={{ padding: 6, marginBottom: 6 }}>
           <div style={{ display: 'flex', justifyContent: 'space-between' }}>
             <span>{c.id.slice(0, 12)}…</span>

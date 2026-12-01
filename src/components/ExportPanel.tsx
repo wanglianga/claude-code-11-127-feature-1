@@ -5,14 +5,17 @@
  *  - 工程 JSON：含点表/段 id/度量/版本，可重新导入且填充与曲线不变。
  */
 
-import { useRef } from 'react';
+import { useMemo, useRef } from 'react';
 import type { Workbench } from '../hooks/useWorkbench';
 import { downloadText, exportGlyphSvg, exportLineSvg } from '../core/svg';
 import * as storage from '../core/storage';
 
 export default function ExportPanel({ wb }: { wb: Workbench }) {
   const fileRef = useRef<HTMLInputElement>(null);
-  const glyph = wb.project.glyphs.find((g) => g.id === wb.selectedId) ?? wb.project.glyphs[0]!;
+  const selectedConfirmed = wb.project.glyphs.find((g) => g.id === wb.selectedId) ?? wb.project.glyphs[0]!;
+  // 导出的是实际形状：组合字已求值、冻结稿还原发布快照
+  const glyph = wb.resolveConfirmed(selectedConfirmed);
+  const resolvedGlyphs = useMemo(() => wb.project.glyphs.map((g) => wb.resolveConfirmed(g)), [wb]);
 
   return (
     <div>
@@ -25,7 +28,7 @@ export default function ExportPanel({ wb }: { wb: Workbench }) {
           </button>
           <button
             onClick={() =>
-              downloadText(`line.svg`, exportLineSvg(wb.project.glyphs, wb.sampleText, { scale: 1 }), 'image/svg+xml')
+              downloadText(`line.svg`, exportLineSvg(resolvedGlyphs, wb.sampleText, { scale: 1 }), 'image/svg+xml')
             }
           >
             导出样句 SVG

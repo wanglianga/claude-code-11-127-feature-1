@@ -10,8 +10,9 @@ import { glyphBounds } from '../core/geometry';
 import { toDesign, toScreen, type ViewTransform } from '../core/transform';
 import { flattenGlyph } from '../core/flatten';
 import { rasterizeDirect, rasterizeFlat } from '../core/rasterize';
-import { drawFlatPolygons, drawGlyphVector, drawHandles, drawMask, drawMetricsGuides } from '../core/canvasRender';
+import { drawAnchors, drawFlatPolygons, drawGlyphVector, drawHandles, drawMask, drawMetricsGuides, highlightContours } from '../core/canvasRender';
 import * as model from '../core/model';
+import { evaluateGlyph, isComposite } from '../core/composite';
 import type { Workbench } from '../hooks/useWorkbench';
 
 const HANDLE_PICK = 9;
@@ -28,7 +29,23 @@ export default function EditorCanvas({ wb }: { wb: Workbench }) {
   const [size, setSize] = useState({ w: 800, h: 600 });
   const [selection, setSelection] = useState<Selection>({});
   const dragRef = useRef<{ kind: 'point' | 'control'; id: string } | null>(null);
-  const glyph: Glyph = wb.draft.glyph;
+  const draftGlyph: Glyph = wb.draft.glyph;
+  // 渲染一律使用求值后的字形（组合字展开/冻结快照），编辑仍作用于草稿
+  const glyph: Glyph = wb.viewGlyph;
+  const composite = isComposite(draftGlyph);
+
+  // 组合字求值（用于部件分色、锚点与高亮）；普通字为 null
+  const evaluation = useMemo(() => {
+    if (!composite) return null;
+    const all = wb.project.glyphs.some((x) => x.id === draftGlyph.id)
+      ? wb.project.glyphs.map((x) => (x.id === draftGlyph.id ? draftGlyph : x))
+      : [...wb.project.glyphs, draftGlyph];
+    try {
+      return evaluateGlyph(draftGlyph.id, all);
+    } catch {
+      return null;
+    }
+  }, [composite, draftGlyph, wb.project.glyphs]);
 
   // 监听容器尺寸
   useEffect(() => {
@@ -69,8 +86,39 @@ export default function EditorCanvas({ wb }: { wb: Workbench }) {
 
     drawMetricsGuides(ctx, glyph, view);
 
+    // 组合字按部件分色（同一部件的轮廓同色），普通字统一蓝色
+    const drawnIsBaked = composite && draftGlyph.storageMode === 'flat' && glyph === draftGlyph && !!draftGlyph.provenance;
+    const componentColorOf = (contourId: string): string => {
+      if (!evaluation) return 'rgba(37,99,235,0.85)';
+      const palette = [
+        'rgba(37,99,235,0.85)',
+        'rgba(217,119,6,0.85)',
+        'rgba(5,150,105,0.85)',
+        'rgba(190,24,93,0.85)',
+        'rgba(124,58,237,0.85)',
+      ];
+      // 烘焙稿轮廓 id 与求值不同，先用 provenance 找到所属部件 id
+      const componentId = drawnIsBaked ? draftGlyph.provenance![contourId]?.componentId : undefined;
+      const idx = componentId
+        ? evaluation.placed.findIndex((p) => p.ref.id === componentId)
+        : evaluation.placed.findIndex((p) => p.contourIds.includes(contourId));
+      return palette[((idx % palette.length) + palette.length) % palette.length]!;
+    };
+
     if (wb.displayMode === 'vector') {
-      drawGlyphVector(ctx, glyph, view, { fill: 'rgba(37,99,235,0.85)', stroke: '#93c5fd', lineWidth: 1.5 });
+      if (evaluation) {
+        // 逐轮廓按部件颜色填充
+        for (const contour of glyph.contours) {
+          drawGlyphVector(
+            ctx,
+            { ...glyph, contours: [contour] },
+            view,
+            { fill: componentColorOf(contour.id), stroke: 'rgba(226,232,240,0.35)', lineWidth: 1 },
+          );
+        }
+      } else {
+        drawGlyphVector(ctx, glyph, view, { fill: 'rgba(37,99,235,0.85)', stroke: '#93c5fd', lineWidth: 1.5 });
+      }
     } else if (wb.displayMode === 'flat') {
       const flat = flattenGlyph(glyph, view, 0.25);
       drawFlatPolygons(ctx, flat, { fill: 'rgba(37,99,235,0.85)', stroke: '#f59e0b' });
@@ -100,8 +148,33 @@ export default function EditorCanvas({ wb }: { wb: Workbench }) {
       ctx.restore();
     }
 
-    drawHandles(ctx, glyph, view, selection);
-  }, [glyph, view, size, wb.displayMode, wb.strategy, selection]);
+    if (composite) {
+      // 组合字：画命名锚点与选中部件高亮，不画可拖拽的点/控制柄
+      if (evaluation) {
+        const selected = evaluation.placed.find((p) => p.ref.id === wb.selectedComponentId);
+        if (selected) {
+          let contourIds: Set<string>;
+          const drawnIsBaked = draftGlyph.storageMode === 'flat' && glyph === draftGlyph && draftGlyph.provenance;
+          if (drawnIsBaked) {
+            // 烘焙稿轮廓 id 与求值不同，按 provenance 的 componentId 反查
+            contourIds = new Set(
+              Object.entries(draftGlyph.provenance!)
+                .filter(([, prov]) => prov.componentId === selected.ref.id)
+                .map(([cid]) => cid),
+            );
+          } else {
+            contourIds = new Set(selected.contourIds);
+          }
+          highlightContours(ctx, glyph, contourIds, view);
+        }
+        drawAnchors(ctx, evaluation.glyph.anchors ?? [], view);
+      } else {
+        drawAnchors(ctx, draftGlyph.anchors ?? [], view);
+      }
+    } else {
+      drawHandles(ctx, glyph, view, selection);
+    }
+  }, [glyph, draftGlyph, view, size, wb.displayMode, wb.strategy, selection, composite, evaluation, wb.selectedComponentId]);
 
   function pickPoint(screen: { x: number; y: number }): string | null {
     let best: { id: string; d: number } | null = null;
@@ -143,6 +216,25 @@ export default function EditorCanvas({ wb }: { wb: Workbench }) {
   function onPointerDown(e: React.PointerEvent<HTMLCanvasElement>) {
     const rect = canvasRef.current!.getBoundingClientRect();
     const screen = { x: e.clientX - rect.left, y: e.clientY - rect.top };
+
+    // 组合字：轮廓来自部件，不允许直接拖点；点击轮廓选中其所属部件
+    if (composite) {
+      const hit = pickSegment(screen);
+      if (hit && evaluation) {
+        let owner;
+        if (draftGlyph.storageMode === 'flat' && draftGlyph.provenance && glyph === draftGlyph) {
+          const compId = draftGlyph.provenance[hit.contourId]?.componentId;
+          owner = evaluation.placed.find((p) => p.ref.id === compId);
+        } else {
+          owner = evaluation.placed.find((p) => p.contourIds.includes(hit.contourId));
+        }
+        if (owner) wb.setSelectedComponent(owner.ref.id);
+      } else {
+        wb.setSelectedComponent(null);
+      }
+      return;
+    }
+
     const pid = pickPoint(screen);
     if (pid) {
       const contourId = model.findContourOfPoint(glyph, pid) ?? undefined;

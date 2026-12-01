@@ -140,6 +140,28 @@ select {
   font-weight: bold;
 }
 
+.badge {
+  display: inline-block;
+  padding: 0 5px;
+  margin-left: 4px;
+  border-radius: 4px;
+  font-size: 10px;
+  border: 1px solid var(--border);
+  vertical-align: middle;
+}
+.badge.comp {
+  color: #93c5fd;
+  border-color: var(--accent);
+}
+.badge.flat {
+  color: #fcd34d;
+  border-color: var(--warn);
+}
+.badge.frozen {
+  color: #f9a8d4;
+  border-color: #be185d;
+}
+
 .center {
   display: flex;
   flex-direction: column;

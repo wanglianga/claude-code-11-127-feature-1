@@ -1,9 +1,12 @@
 /**
  * GlyphList.tsx —— 左侧字形列表（已确认版本 + 草稿脏标记）。
+ * 组合字与冻结稿用徽标区分；缩略图统一绘制求值后的形状。
  */
 
 import { useState } from 'react';
+import type { Glyph } from '../core/geometry';
 import type { Workbench } from '../hooks/useWorkbench';
+import { isComposite } from '../core/composite';
 import GlyphSvg from './GlyphSvg';
 
 export default function GlyphList({ wb }: { wb: Workbench }) {
@@ -14,15 +17,19 @@ export default function GlyphList({ wb }: { wb: Workbench }) {
       {wb.project.glyphs.map((g) => {
         const isActive = g.id === wb.selectedId;
         const isDirty = isActive && wb.draft.dirty;
+        const shown = wb.resolveConfirmed(g);
         return (
           <div
             key={g.id}
             className={`glyph-item ${isActive ? 'active' : ''}`}
             onClick={() => wb.selectGlyph(g.id)}
           >
-            <GlyphSvg glyph={g} size={84} />
+            <GlyphSvg glyph={shown} size={84} />
             <div className="meta">
               {g.name || '(无名)'} · v{g.version}
+              {isComposite(g) && <span className="badge comp">组合</span>}
+              {g.storageMode === 'flat' && <span className="badge flat">flat</span>}
+              {g.frozenSnapshot !== undefined && <span className="badge frozen">冻结R{g.frozenRelease}</span>}
               {isDirty && <span className="dirty-dot"> ●未确认</span>}
             </div>
           </div>
@@ -45,13 +52,24 @@ export default function GlyphList({ wb }: { wb: Workbench }) {
           setName('');
         }}
       >
-        + 空白字形
+        + 空白轮廓字
+      </button>
+      <button
+        style={{ width: '100%', marginTop: 8 }}
+        onClick={() => {
+          wb.addComposite(name.trim());
+          setName('');
+        }}
+      >
+        + 空白组合字（锚点/部件）
       </button>
       <button
         className="danger"
         style={{ width: '100%', marginTop: 8 }}
         onClick={() => {
-          if (confirm(`删除字形 ${wb.project.glyphs.find((g) => g.id === wb.selectedId)?.name ?? ''}？`)) {
+          const target: Glyph | undefined = wb.project.glyphs.find((g) => g.id === wb.selectedId);
+          if (!target) return;
+          if (confirm(`删除字形 ${target.name}？被引用的字形会先列出使用处并拒绝删除。`)) {
             wb.deleteGlyph(wb.selectedId);
           }
         }}

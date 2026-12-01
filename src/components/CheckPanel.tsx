@@ -52,7 +52,8 @@ function adaptiveFlatten(glyph: Glyph, view: ViewTransform) {
 }
 
 export default function CheckPanel({ wb }: { wb: Workbench }) {
-  const glyph = wb.draft.glyph;
+  // 自检针对实际渲染的形状：组合字已求值、冻结稿已还原快照
+  const glyph = wb.viewGlyph;
   const W = 200;
   const H = 200;
 
